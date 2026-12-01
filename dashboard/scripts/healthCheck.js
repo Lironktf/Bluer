@@ -348,17 +348,27 @@ function usageStats(cycles, now) {
 
 function restartsOf(rows, since) {
   const boot = (r) => ms(r.timestamp) - r.uptime * 1000;
+  const sameBoot = (a, b) => Math.abs(boot(a) - boot(b)) < 2 * MIN;
   const out = { planned: 0, unplanned: [], websiteResets: 0 };
   const withUptime = rows.filter((r) => typeof r.uptime === 'number');
+  let prev = withUptime[0];
   for (let i = 1; i < withUptime.length; i++) {
-    const prev = withUptime[i - 1];
     const cur = withUptime[i];
-    if (boot(cur) - boot(prev) < 2 * MIN || ms(cur.timestamp) < since) continue;  // same boot
-    const ranHours = round1((boot(cur) - boot(prev)) / HOUR);
-    const reason = cur.resetReason;
-    if (reason === 3 && ranHours >= 23.5) out.planned++;
-    else if (reason === 8) out.websiteResets++;
-    else out.unplanned.push(`${local(cur.timestamp)} ${RESET_REASONS[reason] || `reason ${reason}`} (had run ${ranHours} h)`);
+    if (sameBoot(cur, prev)) {
+      prev = cur;
+      continue;
+    }
+    // A report delivered late, after a newer one, looks like a restart; the next row is back on the old boot.
+    const next = withUptime[i + 1];
+    if (next && sameBoot(next, prev) && !sameBoot(next, cur)) continue;
+    if (ms(cur.timestamp) >= since) {
+      const ranHours = round1((boot(cur) - boot(prev)) / HOUR);
+      const reason = cur.resetReason;
+      if (reason === 3 && ranHours >= 23.5) out.planned++;
+      else if (reason === 8) out.websiteResets++;
+      else out.unplanned.push(`${local(cur.timestamp)} ${RESET_REASONS[reason] || `reason ${reason}`} (had run ${ranHours} h)`);
+    }
+    prev = cur;
   }
   return out;
 }
@@ -545,9 +555,13 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
         const fullMin = thresholds.washerFullTimerMs / MIN;
         const capMin = thresholds.washerMaxCycleMs / MIN;
         const tol = RULES.timerEndToleranceS / 60;
-        const lastDone = all.filter((c) => c.end != null).slice(-RULES.timerEndOutOf);
-        const atFull = lastDone.filter((c) => Math.abs(c.minutes - fullMin) <= tol);
-        const atCap = lastDone.filter((c) => Math.abs(c.minutes - capMin) <= tol);
+        const finished = all.filter((c) => c.end != null);  // up to 4 days
+        const lastDone = finished.slice(-RULES.timerEndOutOf);
+        const onTimer = (list, min) => list.filter((c) => Math.abs(c.minutes - min) <= tol);
+        const atFull = onTimer(finished, fullMin);
+        const atCap = onTimer(finished, capMin);
+        const recentFull = onTimer(lastDone, fullMin).length;
+        const recentCap = onTimer(lastDone, capMin).length;
         // A neighbouring washer filling at the same time can be heard as this one's refill.
         const otherWashers = (c) => Object.keys(cycles)
           .filter((o) => o !== id && o.startsWith('sj-w') && nearby(id, o) && cycles[o].some((x) => x.start < c.end && (x.end ?? now) > c.start));
@@ -555,18 +569,18 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
         for (const [kind, list] of [['full', atFull], ['cap', atCap]]) {
           for (const c of list) events.push({ id, kind, end: new Date(c.end).toISOString(), with: otherWashers(c) });
         }
-        info.lastFinishedCycles = lastDone.length;
+        info.finishedCycles4Days = finished.length;
         info.endedAtFullTimer = atFull.length;
         info.endedAtFullTimerTimes = atFull.map((c) => local(c.end));
         info.endedAtMaxCap = atCap.length;
         info.endedAtMaxCapTimes = atCap.map((c) => local(c.end));
-        if (info.endedAtFullTimer >= RULES.timerEndMin) {
-          add('washer_timer_25', id, `${info.endedAtFullTimer} of the last ${lastDone.length} cycles ended at exactly ${round1(fullMin)} min (the first-fill timer), at ${atFull.map(endedAt).join(', ')}.`);
+        if (recentFull >= RULES.timerEndMin) {
+          add('washer_timer_25', id, `${recentFull} of the last ${lastDone.length} cycles ended at exactly ${round1(fullMin)} min (the first-fill timer); all such endings in 4 days: ${atFull.map(endedAt).join(', ')}.`);
         } else if (atFull.length) {
           worthWatching.push({ times: info.endedAtFullTimerTimes, text: `${id}: ${atFull.length} cycle(s) ended exactly on the ${round1(fullMin)} min first-fill timer (no refill detected) at ${atFull.map(endedAt).join(', ')}.` });
         }
-        if (info.endedAtMaxCap >= RULES.timerEndMin) {
-          add('washer_timer_cap', id, `${info.endedAtMaxCap} of the last ${lastDone.length} cycles ended at exactly ${round1(capMin)} min (the hard cap), at ${atCap.map(endedAt).join(', ')}.`);
+        if (recentCap >= RULES.timerEndMin) {
+          add('washer_timer_cap', id, `${recentCap} of the last ${lastDone.length} cycles ended at exactly ${round1(capMin)} min (the hard cap); all such endings in 4 days: ${atCap.map(endedAt).join(', ')}.`);
         } else if (atCap.length) {
           worthWatching.push({ times: info.endedAtMaxCapTimes, text: `${id}: ${atCap.length} cycle(s) ran to the ${round1(capMin)} min hard cap at ${atCap.map(endedAt).join(', ')}.` });
         }
@@ -849,11 +863,11 @@ function plainSummary(result) {
 function numbersTable(pairs) {
   const cell = (v) => (v == null ? '-' : v);
   const rows = [
-    '| Pair | Reports arrived | Gaps 2+ min | Longest gap | Unplanned restarts | Website resets | Dryer cycles | Washer cycles | Washer 25:00 / 42:00 ends |',
+    '| Pair | Reports arrived | Gaps 2+ min | Longest gap | Unplanned restarts | Website resets | Dryer cycles | Washer cycles | Washer 25:00 / 42:00 ends (4 days) |',
     '|---|---|---|---|---|---|---|---|---|',
   ];
   for (const p of pairs) {
-    rows.push(`| ${p.pair} | ${p.sends.deliveredPct}% | ${p.sends.gaps2min} | ${p.sends.longestGapMin} min | ${p.restarts.unplanned.length} | ${p.restarts.websiteResets} | ${cell(p.dryer?.cycles)} | ${cell(p.washer?.cycles)} | ${p.washer ? `${p.washer.endedAtFullTimer} / ${p.washer.endedAtMaxCap} of ${p.washer.lastFinishedCycles}` : '-'} |`);
+    rows.push(`| ${p.pair} | ${p.sends.deliveredPct}% | ${p.sends.gaps2min} | ${p.sends.longestGapMin} min | ${p.restarts.unplanned.length} | ${p.restarts.websiteResets} | ${cell(p.dryer?.cycles)} | ${cell(p.washer?.cycles)} | ${p.washer ? `${p.washer.endedAtFullTimer} / ${p.washer.endedAtMaxCap} of ${p.washer.finishedCycles4Days}` : '-'} |`);
   }
   return rows.join('\n');
 }
