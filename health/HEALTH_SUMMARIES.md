@@ -47,3 +47,53 @@ First summary, no trend yet.
 
 <!-- health-stats {"1":{"deliveredPct":97.9,"gaps2min":11,"unplannedRestarts":0,"dryerCycles":7,"washerCycles":10},"2":{"deliveredPct":99.4,"gaps2min":2,"unplannedRestarts":0,"dryerCycles":12,"washerCycles":14}} -->
 <!-- health-events [{"id":"sj-w1","kind":"cap","end":"2026-11-27T01:20:06.607Z","with":["sj-w2"]},{"id":"sj-w2","kind":"cap","end":"2026-11-27T01:31:38.347Z","with":["sj-w1"]}] -->
+
+## Health summary 2026-12-01
+Data: Sun 11-29 05:05 to Tue 12-01 05:05 (Waterloo time). Problems: 0 (no alert).
+
+### Verdict
+No problems found.
+
+### Problems and what to do
+None.
+
+### Connection
+- Delivered reports ranged from 96.3% on pair 1 to 99.9% on pair 2.
+- Pair 1 was the worst pair with 96.3% delivered reports.
+- Pair 1 had 19 gaps of 2+ min, with the most at 20:00 (7), 15:00 (4), 16:00 (3).
+- Pair 2 had 0 gaps of 2+ min.
+- No pair was silent.
+
+### Cycles and detection
+- Busiest machine: dryer sj-d1 with 15 cycles; quietest machine: dryer sj-d2 with 13 cycles.
+- Typical cycle lengths: median 50 min for dryer sj-d1, 45 min for dryer sj-d2, 35 min for washer sj-w1, and 36 min for washer sj-w2.
+- While idle, dryer sj-d1's highest reading was 2.49, just under the 2.5 that starts a cycle; 20 reports came within 85-100% of it. While idle, dryer sj-d2's highest reading was 4.49, just under the 4.51 that starts a cycle; 19 reports came within 85-100% of it. Washers sj-w1 and sj-w2 never came close to their start thresholds while idle.
+- Worth watching: sj-d1: 1 false start(s) in 2 days (ran under 2 min, not counted as cycles) at Sun 11-29 10:27; no neighbouring machine was running at those times.
+- Worth watching: sj-d2: 7 false start(s) in 2 days (ran under 2 min, not counted as cycles) at Sun 11-29 09:04, Sun 11-29 11:01, Sun 11-29 11:27, Sun 11-29 14:30, Sun 11-29 19:20, Mon 11-30 09:47, Mon 11-30 10:05; 7 of them while neighbour sj-w2 was running.
+
+### Laundry room usage
+- Based on 4 monitored machines from Fri 11-27 05:05 to Tue 12-01 05:05 (4 days).
+- Busiest times of day: 16:00-17:00 (1.83 of 4 machines running on average), 15:00-16:00 (1.68 of 4 machines running on average), and 19:00-20:00 (1.63 of 4 machines running on average).
+- Quietest daytime times: 08:00-09:00 (0.45 of 4 machines running on average), 09:00-10:00 (0.82 of 4 machines running on average), and 21:00-22:00 (0.98 of 4 machines running on average).
+- Full days: Sat 11-28 was the busiest with 31 cycles (busiest hour 12:00-13:00); Sun 11-29 was the quietest with 27 cycles (busiest hour 15:00-16:00). Mon 11-30 had 28 cycles (busiest hour 18:00-19:00). Fri 11-27 was only partly covered with 27 cycles (busiest hour 23:00-00:00).
+
+### Board health
+- 2 planned restarts (1 per pair) and 1 unplanned restart (pair 1: Sun 11-29 16:58 software restart).
+- Sensors were ok on all machines.
+- Lowest free memory was 80 KB on pair 1 and 90 KB on pair 2.
+
+### Trend since last summary
+- Pair 1 delivered reports: worse (96.3% vs 97.9%); gaps: worse (19 vs 11); unplanned restarts: worse (1 vs 0); dryer cycles: more (15 vs 7); washer cycles: more (14 vs 10).
+- Pair 2 delivered reports: better (99.9% vs 99.4%); gaps: better (0 vs 2); unplanned restarts: the same (0 vs 0); dryer cycles: more (13 vs 12); washer cycles: fewer (13 vs 14).
+
+<details><summary>Numbers</summary>
+
+| Pair | Reports arrived | Gaps 2+ min | Longest gap | Unplanned restarts | Website resets | Dryer cycles | Washer cycles | Washer 25:00 / 42:00 ends |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 96.3% | 19 | 3.2 min | 1 | 0 | 15 | 14 | 0 / 0 of 10 |
+| 2 | 99.9% | 0 | 0.8 min | 0 | 0 | 13 | 13 | 0 / 0 of 10 |
+
+</details>
+
+<!-- health-stats {"1":{"deliveredPct":96.3,"gaps2min":19,"unplannedRestarts":1,"dryerCycles":15,"washerCycles":14},"2":{"deliveredPct":99.9,"gaps2min":0,"unplannedRestarts":0,"dryerCycles":13,"washerCycles":13}} -->
+<!-- health-events [] -->
