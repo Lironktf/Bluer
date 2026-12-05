@@ -59,7 +59,10 @@ const RULES = {
   timerEndOutOf: 10,          // look at the last 10 finished washer cycles...
   timerEndMin: 5,             // ...alert if this many ended on the same timer
   mergeGapMin: 5,             // running pieces closer than this are one cycle
-  falseStartMin: 2,           // a "cycle" that ran less than this in total is a false start: reported, not counted
+  falseStartMin: 2,           // a "cycle" that ran less than this in total is a false start: reported, not counted...
+  blipBurstMin: 10,           // ...as is a burst shorter than this whose running pieces were each under falseStartMin
+  newLoadGapMin: 2,           // after a pause this long, a 20+ min piece following a 20+ min run is the next load
+  fullLoadMin: 20,
   flapPieces: 4,              // a cycle made of this many running pieces is "flapping"
   flapCycles: 2,              // alert if this many flapping cycles in 2 days...
   flapPiecesSingle: 6,        // ...or one cycle with this many pieces
@@ -283,17 +286,22 @@ function cyclesOf(records, now) {
   for (const p of pieces) {
     const last = cycles[cycles.length - 1];
     const ran = (p.end ?? now) - p.start;
-    if (last && last.end != null && p.start - last.end < RULES.mergeGapMin * MIN) {
+    const gap = last?.end != null ? p.start - last.end : Infinity;
+    const nextLoad = () => gap >= RULES.newLoadGapMin * MIN && last.runMs >= RULES.fullLoadMin * MIN && ran >= RULES.fullLoadMin * MIN;
+    if (gap < RULES.mergeGapMin * MIN && !nextLoad()) {
       last.end = p.end;
       last.pieces++;
       last.runMs += ran;
+      last.longestMs = Math.max(last.longestMs, ran);
     } else {
-      cycles.push({ start: p.start, end: p.end, pieces: 1, runMs: ran });
+      cycles.push({ start: p.start, end: p.end, pieces: 1, runMs: ran, longestMs: ran });
     }
   }
   for (const c of cycles) {
     c.minutes = ((c.end ?? now) - c.start) / MIN;
-    c.falseStart = c.end != null && c.runMs < RULES.falseStartMin * MIN;
+    // e.g. the washer underneath spinning shakes the dryer on and off for a few minutes
+    const blipBurst = c.longestMs < RULES.falseStartMin * MIN && c.minutes < RULES.blipBurstMin;
+    c.falseStart = c.end != null && (c.runMs < RULES.falseStartMin * MIN || blipBurst);
   }
   return cycles;
 }
@@ -473,7 +481,7 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
       const below = values.filter((v) => v < threshold);
       near[id] = {
         threshold,
-        highest: below.length ? Math.round(Math.max(...below) * 100) / 100 : null,
+        highest: below.length ? Math.floor(Math.max(...below) * 100) / 100 : null,
         reportsNear: below.filter((v) => v >= RULES.nearThresholdShare * threshold).length,
       };
     }
@@ -538,7 +546,7 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
         const times = falseStarts.map((c) => local(c.start));
         worthWatching.push({
           times,
-          text: `${id}: ${falseStarts.length} false start(s) in 2 days (ran under ${RULES.falseStartMin} min, not counted as cycles) at ${times.join(', ')}`
+          text: `${id}: ${falseStarts.length} false start(s) in 2 days (brief running blips, none lasting ${RULES.falseStartMin} min, not counted as cycles) at ${times.join(', ')}`
             + (topOther ? `; ${topCount} of them while neighbour ${topOther} was running.` : '; no neighbouring machine was running at those times.'),
         });
       }
