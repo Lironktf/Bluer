@@ -33,6 +33,7 @@ const RUN_EVERY_DAYS = 4;
 const WINDOW_MS = 2 * DAY;            // the summary covers the last 2 days
 const CYCLE_LOOKBACK_MS = 4 * DAY;    // usage and washer-pattern data: one full run period (machineHistory keeps 30 days)
 const NO_CYCLES_LOOKBACK_MS = 3 * DAY;
+const TELEMETRY_KEEP_MS = 3 * DAY;    // nodeTelemetry is deleted after 3 days
 // Pairs checked by every rule. To monitor all boards: Array.from({ length: 10 }, (_, i) => i + 1)
 const PAIRS = [1, 2];
 // Pairs whose sticker numbers are this close are neighbours (a pair's own dryer and washer always are).
@@ -66,6 +67,11 @@ const RULES = {
   flapPieces: 4,              // a cycle made of this many running pieces is "flapping"
   flapCycles: 2,              // alert if this many flapping cycles in 2 days...
   flapPiecesSingle: 6,        // ...or one cycle with this many pieces
+  dipMaxS: 60,                // an off moment shorter than this inside a cycle is a "dip"
+  flickerDips: 3,             // a cycle with this many dips "flickered"
+  suddenMinBefore: 3,         // flickering "started suddenly" if at least this many earlier cycles (4 days)...
+  suddenBeforeShare: 0.2,     // ...flickered at most this share of the time...
+  suddenAfterShare: 0.5,      // ...and from one cycle on, at least this share (and 2+) flickered
   washerShortMin: 20,         // washer cycles can't end before 25:00 unless the washer board restarted
   washerShortCount: 3,
   dryerStuckMin: 150,
@@ -105,6 +111,7 @@ const pairOf = (id) => Number(/(\d+)$/.exec(id)[1]);
 const nearby = (a, b) => Math.abs(pairOf(a) - pairOf(b)) <= NEARBY_PAIRS;
 const ms = (d) => new Date(d).getTime();
 const round1 = (x) => Math.round(x * 10) / 10;
+const round2 = (x) => Math.round(x * 100) / 100;
 const utcDay = (d) => new Date(d).toISOString().slice(0, 10);
 
 const localFmt = new Intl.DateTimeFormat('en-US', {
@@ -196,7 +203,7 @@ async function loadData(db, now) {
     // One document per report that reached the website: counts, plus each report's highest idle
     // dryer vibration (d[1]) and washer water level (w[1], w[2]) for the near-threshold check.
     db.collection('nodeTelemetry').aggregate([
-      { $match: { nodeId: { $in: nodeIds }, ts: { $gte: since } } },
+      { $match: { nodeId: { $in: nodeIds }, ts: { $gte: new Date(now - TELEMETRY_KEEP_MS) } } },
       { $project: {
         _id: 0,
         nodeId: 1,
@@ -206,6 +213,11 @@ async function loadData(db, now) {
         // d rows: [age, avg10, doorJump, running, empty]; w rows: [age, water1, water2, doorDrop, running, empty]
         dMax: { $max: { $map: {
           input: { $filter: { input: { $ifNull: ['$d', []] }, cond: { $eq: [{ $arrayElemAt: ['$$this', 3] }, 0] } } },
+          as: 'r', in: { $arrayElemAt: ['$$r', 1] },
+        } } },
+        // average dryer vibration while running, to spot a sensor that was knocked or moved
+        dRun: { $avg: { $map: {
+          input: { $filter: { input: { $ifNull: ['$d', []] }, cond: { $eq: [{ $arrayElemAt: ['$$this', 3] }, 1] } } },
           as: 'r', in: { $arrayElemAt: ['$$r', 1] },
         } } },
         wMax: { $max: { $map: {
@@ -289,12 +301,13 @@ function cyclesOf(records, now) {
     const gap = last?.end != null ? p.start - last.end : Infinity;
     const nextLoad = () => gap >= RULES.newLoadGapMin * MIN && last.runMs >= RULES.fullLoadMin * MIN && ran >= RULES.fullLoadMin * MIN;
     if (gap < RULES.mergeGapMin * MIN && !nextLoad()) {
+      if (gap < RULES.dipMaxS * 1000) last.dips++;
       last.end = p.end;
       last.pieces++;
       last.runMs += ran;
       last.longestMs = Math.max(last.longestMs, ran);
     } else {
-      cycles.push({ start: p.start, end: p.end, pieces: 1, runMs: ran, longestMs: ran });
+      cycles.push({ start: p.start, end: p.end, pieces: 1, dips: 0, runMs: ran, longestMs: ran });
     }
   }
   for (const c of cycles) {
@@ -311,6 +324,35 @@ function median(values) {
   const s = [...values].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+// Did a dryer's flickering start suddenly (sensor or board knocked or moved) or has it built up
+// (readings while running sit close to the threshold)? list: its cycles over 4 days, oldest first.
+function flickerHistory(list, docs, threshold, now) {
+  const flickered = (c) => c.dips >= RULES.flickerDips;
+  const levelOf = (c) => {
+    const v = docs.filter((d) => typeof d.dRun === 'number' && ms(d.ts) >= c.start && ms(d.ts) <= (c.end ?? now)).map((d) => d.dRun);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  };
+  const typical = (cs) => {
+    const v = cs.map(levelOf).filter((x) => x != null);
+    return v.length >= 2 ? round2(median(v)) : null;
+  };
+  for (let i = RULES.suddenMinBefore; i < list.length; i++) {
+    if (!flickered(list[i])) continue;
+    const before = list.slice(0, i);
+    const after = list.slice(i);
+    const nBefore = before.filter(flickered).length;
+    const nAfter = after.filter(flickered).length;
+    if (nBefore <= RULES.suddenBeforeShare * before.length && nAfter >= 2 && nAfter >= RULES.suddenAfterShare * after.length) {
+      const [lb, la] = [typical(before), typical(after)];
+      const levels = lb != null && la != null ? `; its typical reading while running went from ${lb} to ${la} (start threshold ${threshold})` : '';
+      return { sudden: true, text: `This started suddenly at ${local(list[i].start)}: before then ${before.length - nBefore} of ${before.length} cycles ran cleanly, since then ${nAfter} of ${after.length} flickered${levels}.` };
+    }
+  }
+  const t = typical(list);
+  const n = list.filter(flickered).length;
+  return { sudden: false, text: `No sudden change: ${n} of its ${list.length} cycles in 4 days flickered, spread out over time${t != null ? ` (typical reading while running ${t}, start threshold ${threshold})` : ''}, so its readings while running sit close to the start threshold.` };
 }
 
 // When the monitored machines are busiest and quietest, for the residence.
@@ -446,10 +488,10 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
     // Offline now
     const dryerSilentMin = dryer ? Math.round((now - ms(dryer.lastUpdate)) / MIN) : null;
     if (!dryer) {
-      add('offline', dId, `No report from this pair's dryer board has ever been stored.${allowNote}`);
+      add('offline', dId, 'No report from this pair\'s dryer board has ever been stored.');
       offline.add(n);
     } else if (dryerSilentMin >= RULES.offlineMin) {
-      add('offline', dId, `Dryer board silent for ${dryerSilentMin} min (last report ${local(dryer.lastUpdate)}).${allowNote}`);
+      add('offline', dId, `Dryer board silent for ${dryerSilentMin} min (last report ${local(dryer.lastUpdate)}).`);
       offline.add(n);
     }
 
@@ -461,7 +503,8 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
     }
 
     // Sends
-    const docs = telemetryBy[nodeId] || [];
+    const allDocs = telemetryBy[nodeId] || [];
+    const docs = allDocs.filter((d) => ms(d.ts) >= since);
     const times = docs.map((d) => ms(d.ts));
     const from = data.reportedBefore[nodeId] || times.length === 0 ? since : Math.min(...times);
     pair.sends = sendStats(times, dryer?.reportEveryS ?? 30, from, now);
@@ -531,7 +574,8 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
       };
 
       if (flapping.length >= RULES.flapCycles || info.mostPiecesInOneCycle >= RULES.flapPiecesSingle) {
-        add('flapping', id, `${flapping.length} cycles switched off and back on ${RULES.flapPieces - 1}+ times (worst cycle in ${info.mostPiecesInOneCycle} pieces); started ${info.flappingCycleStarts.join(', ')}.`);
+        const history = kind === 'dryer' ? flickerHistory(all, allDocs, thresholds.dryerOnThreshold, now) : null;
+        add('flapping', id, `${flapping.length} cycles switched off and back on ${RULES.flapPieces - 1}+ times (worst cycle in ${info.mostPiecesInOneCycle} pieces); started ${info.flappingCycleStarts.join(', ')}.${history ? ` ${history.text}` : ''}`);
       }
 
       // Brief false "running" blips: often a neighbour (e.g. the washer underneath spinning) shaking the sensor.
@@ -613,6 +657,21 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
     }
 
     pairs.push(pair);
+  }
+
+  // Connection problems on some pairs only are those boards; on every pair, something shared.
+  const netTypes = ['offline', 'low_send_rate', 'website_resets'];
+  const netFindings = findings.filter((f) => netTypes.includes(f.type));
+  const allPairsHit = new Set(netFindings.map((f) => pairOf(f.machine))).size === PAIRS.length;
+  const allOffline = offline.size === PAIRS.length;
+  for (const f of netFindings) {
+    if (f.type === 'offline' && allOffline) {
+      f.detail += ` Every monitored board is silent, so the cause is shared (the Wi-Fi network, the IST allow list or the website), not the boards.${allowNote}`;
+    } else if (allPairsHit) {
+      f.detail += ' Every monitored pair has connection problems, so the residence Wi-Fi or the website was probably struggling, not the boards.';
+    } else {
+      f.detail += ' The other pairs were fine, so the problem is this board only.';
+    }
   }
 
   // No cycles for 3 days while the others are busy, and readings kept getting close to the start
@@ -722,20 +781,20 @@ One bullet per finding: "**<machine>**: <what is wrong, with its numbers>. Likel
 Compare deliveredPct, gaps2min, unplanned restarts and cycle counts with "previous", with both numbers. For delivered reports, gaps and restarts say better, worse or the same. Cycle counts are just how much the machines were used, so say more, fewer or the same, never better or worse. If previous is null, write "First summary, no trend yet."
 
 CAUSES (cause; action) BY FINDING TYPE
-- offline: board unpowered, unplugged, Wi-Fi problem or failed board; check the board's power supply and cables, replug it, and if it stays silent reflash or swap it. If the detail mentions the allow list age, the likely cause is the expired allow list instead; renew it with IST first.
-- low_send_rate: weak Wi-Fi or busy network; make sure the board isn't behind the metal cabinet and has its own power supply, then compare with the other pairs.
+- offline: if the detail says the problem is this board only: board unpowered, unplugged, weak Wi-Fi signal or failed board; check that board's power supply and cables, replug it, and if it stays silent reflash or swap it. Do not mention the allow list or the website. If the detail says every pair has a connection problem: the Wi-Fi network, the IST allow list or the website is down; if the detail mentions the allow list age, renew it with IST first.
+- low_send_rate: if the detail says the problem is this board only: weak Wi-Fi signal at that board; make sure it isn't behind the metal cabinet, has its own power supply, and runs the newest firmware (stronger Wi-Fi signal). If every pair has a connection problem: the residence Wi-Fi or the website was struggling.
 - washer_unheard: washer board unpowered, loose cable, or out of Bluetooth range; check the washer board's power first.
 - washer_timer_25: refills are not being detected (or the washer is falsely starting from neighbour noise); on /test/nodes lower washerRefill a little (or change washerRefillBands); if the cycles are false starts, raise washerFirstFill instead.
 - washer_timer_cap: refills are detected that aren't real, so the cycle runs to the cap; raise washerRefill a little on /test/nodes.
 - washer_short: the washer board restarted mid-cycle; check its power supply and cable.
-- flapping: the reading dips below the threshold mid-cycle; for a dryer lower dryerOnThreshold a little, for a washer check its board's power and mounting.
+- flapping: for a washer, check its board's power and mounting. For a dryer, follow the detail: if it says the flickering started suddenly, the sensor or the board was probably knocked, loosened or moved; check it is firmly attached where it was, then watch one load on /test/live, and do not change the threshold until then. If it says there was no sudden change, the readings while running dip just below the threshold; lower dryerOnThreshold a little on /test/nodes (in small steps if the same dryer also has false starts, since a lower threshold causes more of them).
 - stuck_running: the reading stays above the threshold after the cycle (often a neighbour's vibration) or the sensor is stuck; raise the threshold a little and check the sensor mounting.
 - copying: one machine's vibration or sound sets off the other; raise the threshold of the machine that follows the other, or add foam.
 - washer_crosstalk: this washer hears its neighbour's water. Run both washers at the same time and watch this washer's water readings on /test/live while the neighbour fills. For 42:00 hard-cap endings, raise this washer's washerRefill above what it hears from the neighbour; for 25:00 endings the neighbour's fill probably started it falsely, so raise its washerFirstFill. Change a little at a time on /test/nodes.
 - no_cycles: the machine is being used but its readings stop just short of the start threshold; lower dryerOnThreshold (dryer) or washerFirstFill (washer) a little on /test/nodes, and check the sensor mounting.
 - config_pending: the board hasn't picked up thresholds saved on /test/nodes; check that it is online, then save again.
 - unplanned_restarts: power-on or brownout means a power problem (check the supply, splitter and cables); crash, watchdog or software restart means a firmware problem (note it for the developer).
-- website_resets: the board couldn't reach the website for 5+ min several times; if many pairs show it, the Wi-Fi, allow list or website was down.
+- website_resets: the board couldn't reach the website for 5+ min several times. If the detail says the problem is this board only: weak Wi-Fi signal at that board; check its placement (not behind the metal cabinet) and power supply, and reflash it with the newest firmware (stronger Wi-Fi signal). Do not mention the allow list. If every pair has a connection problem: the Wi-Fi, the allow list or the website was down.
 - sensor: sensor wiring loose or sensor failed; check the dryer's sensor cable or the washer's microphone.
 - low_memory: possible firmware memory leak; note it for the developer (the daily restart clears it).
 - prank: many machines reported broken at once, probably a prank; check the flags on the website.`;
