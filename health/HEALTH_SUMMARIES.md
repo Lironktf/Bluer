@@ -202,3 +202,53 @@ Data: Mon 12-07 00:58 to Wed 12-09 00:58 (Waterloo time). Problems: 2 (alert sen
 
 <!-- health-stats {"1":{"deliveredPct":74.4,"gaps2min":162,"unplannedRestarts":0,"dryerCycles":9,"washerCycles":9},"2":{"deliveredPct":99.1,"gaps2min":2,"unplannedRestarts":1,"dryerCycles":12,"washerCycles":10}} -->
 <!-- health-events [{"id":"sj-w2","kind":"full","end":"2026-12-05T14:10:08.587Z","with":[]},{"id":"sj-w2","kind":"full","end":"2026-12-07T03:36:37.877Z","with":["sj-w1"]},{"id":"sj-w2","kind":"full","end":"2026-12-07T16:25:24.996Z","with":[]},{"id":"sj-w2","kind":"cap","end":"2026-12-06T03:00:14.464Z","with":["sj-w1"]},{"id":"sj-w2","kind":"cap","end":"2026-12-06T22:45:51.394Z","with":[]},{"id":"sj-w2","kind":"cap","end":"2026-12-07T19:44:05.823Z","with":["sj-w1"]}] -->
+
+## Health summary 2026-12-13
+Data: Fri 12-11 04:13 to Sun 12-13 04:13 (Waterloo time). Problems: 2 (alert sent as a GitHub issue).
+
+### Verdict
+2 problems need action: sj-w1, sj-d2.
+
+### Problems and what to do
+- **sj-w1**: Dryer board is reporting but hasn't heard its washer for 1751 min (last report Fri 12-11 23:02). Likely cause: washer board unpowered, loose cable, or out of Bluetooth range. Do: check the washer board's power first.
+- **sj-d2**: 6 cycles switched off and back on 3+ times (worst cycle in 19 pieces); started Fri 12-11 16:05 (14 pieces), Fri 12-11 18:58 (19 pieces), Fri 12-11 22:27 (12 pieces), Sat 12-12 09:05 (5 pieces), and Sat 12-12 10:45 (11 pieces). There was no sudden change (17 of 34 cycles in 4 days flickered, typical running reading 11.63 vs start threshold 4.51). Likely cause: the readings while running dip just below the threshold. Do: lower dryerOnThreshold a little on /test/nodes (in small steps if the same dryer also has false starts, since a lower threshold causes more of them).
+
+### Connection
+- Delivered reports ranged from 86.8% to 100%, with Pair 1 being the worst.
+- Pair 1 had 72 gaps of 2+ min, with the most occurring at 22:00 (14 gaps), 23:00 (14 gaps), and 21:00 (13 gaps); its longest gap was 20.6 min starting Fri 12-11 22:29.
+- Pair 2 had 0 gaps of 2+ min, with a longest gap of 1 min starting Fri 12-11 17:24.
+- No pairs were completely silent.
+
+### Cycles and detection
+- Dryer sj-d2 was the busiest machine with 15 cycles, while washer sj-w1 was the quietest with 3 cycles. Dryer sj-d1 ran 7 cycles and washer sj-w2 ran 7 cycles.
+- Typical cycle lengths were median 50 min for dryer sj-d1 (shortest 3 min at Fri 12-11 14:39, longest 103 min at Sat 12-12 11:02), median 45 min for dryer sj-d2 (shortest 9 min at Fri 12-11 16:05, longest 71 min at Sat 12-12 09:05), median 35 min for washer sj-w1 (shortest 35 min at Fri 12-11 11:13, longest 36 min at Fri 12-11 14:07), and median 39 min for washer sj-w2 (shortest 38 min at Sat 12-12 10:22, longest 41 min at Fri 12-11 14:20).
+- While idle, dryer sj-d2's highest reading was 4.5, just under the 4.51 that starts a cycle, and 395 reports came within 15% of it. Dryer sj-d1 reached 2.46 against its 2.5 threshold (4 reports within 15%), and washer sj-w2 reached 94558 against its 100000 threshold (2 reports within 15%). Washer sj-w1 never came close to falsely starting, with a high of 69172 against its 120000 threshold and 0 reports within 15%.
+- Worth watching: sj-d2: 7 false start(s) in 2 days (brief running blips, none lasting 2 min, not counted as cycles) at Fri 12-11 15:50, Fri 12-11 16:23, Fri 12-11 19:35, Sat 12-12 10:25, Sat 12-12 12:31, Sun 12-13 01:21, Sun 12-13 02:33; 3 of them while neighbour sj-w2 was running.
+- Worth watching: sj-w2: 2 cycle(s) ran to the 42 min hard cap at Thu 12-10 10:34 (sj-w1 also running), Fri 12-11 15:02 (sj-w1 also running).
+
+### Laundry room usage
+- Based on 4 monitored machines from Wed 12-09 04:13 to Sun 12-13 04:13 (4 days).
+- The busiest hours were 12:00-13:00 (1.98 of 4 machines running on average), 11:00-12:00 (1.48 running), and 13:00-14:00 (1.45 running).
+- The quietest daytime hours between 08:00 and 23:00 were 21:00-22:00 (0.02 running), 08:00-09:00 (0.24 running), and 16:00-17:00 (0.34 running).
+- Wed 12-09 (27 cycles started, busiest hour 23:00-00:00) and Sun 12-13 (2 cycles started, busiest hour 01:00-02:00) were only partly covered. Among full days, Thu 12-10 was the busiest with 27 cycles started (busiest hour 09:00-10:00), Fri 12-11 had 20 cycles (busiest hour 12:00-13:00), and Sat 12-12 was the quietest with 12 cycles started (busiest hour 12:00-13:00).
+
+### Board health
+- Both boards had 1 planned restart and 0 unplanned restarts. Pair 1 had 5 website-unreachable resets, while Pair 2 had 0.
+- All dryer and washer sensors reported ok.
+- The lowest free memory was 81 KB on Pair 1 and 88 KB on Pair 2.
+
+### Trend since last summary
+- For Pair 1, delivered reports were better (86.8% vs 74.4%), 2+ min gaps were better (72 vs 162), and unplanned restarts stayed the same at 0. sj-d1 had fewer cycles (7 vs 9) and sj-w1 had fewer cycles (3 vs 9).
+- For Pair 2, delivered reports were better (100% vs 99.1%), 2+ min gaps were better (0 vs 2), and unplanned restarts were better (0 vs 1). sj-d2 had more cycles (15 vs 12) and sj-w2 had fewer cycles (7 vs 10).
+
+<details><summary>Numbers</summary>
+
+| Pair | Reports arrived | Gaps 2+ min | Longest gap | Unplanned restarts | Website resets | Dryer cycles | Washer cycles | Washer 25:00 / 42:00 ends (4 days) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 86.8% | 72 | 20.6 min | 0 | 5 | 7 | 3 | 0 / 0 of 14 |
+| 2 | 100% | 0 | 1 min | 0 | 0 | 15 | 7 | 0 / 2 of 19 |
+
+</details>
+
+<!-- health-stats {"1":{"deliveredPct":86.8,"gaps2min":72,"unplannedRestarts":0,"dryerCycles":7,"washerCycles":3},"2":{"deliveredPct":100,"gaps2min":0,"unplannedRestarts":0,"dryerCycles":15,"washerCycles":7}} -->
+<!-- health-events [{"id":"sj-w2","kind":"cap","end":"2026-12-10T15:34:55.951Z","with":["sj-w1"]},{"id":"sj-w2","kind":"cap","end":"2026-12-11T20:02:15.416Z","with":["sj-w1"]}] -->
