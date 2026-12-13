@@ -34,6 +34,7 @@ const WINDOW_MS = 2 * DAY;            // the summary covers the last 2 days
 const CYCLE_LOOKBACK_MS = 4 * DAY;    // usage and washer-pattern data: one full run period (machineHistory keeps 30 days)
 const NO_CYCLES_LOOKBACK_MS = 3 * DAY;
 const TELEMETRY_KEEP_MS = 3 * DAY;    // nodeTelemetry is deleted after 3 days
+const FLICKER_LOOKBACK_MS = 14 * DAY; // to see when a dryer's flickering started
 // Pairs checked by every rule. To monitor all boards: Array.from({ length: 10 }, (_, i) => i + 1)
 const PAIRS = [1, 2];
 // Pairs whose sticker numbers are this close are neighbours (a pair's own dryer and washer always are).
@@ -187,7 +188,7 @@ async function loadData(db, now) {
   const ids = PAIRS.flatMap((n) => [dryerId(n), washerId(n)]);
   const nodeIds = PAIRS.map(nodeIdOf);
 
-  const [machines, diagnostics, history, configs, activeFlags, brokenReported, telemetry] = await Promise.all([
+  const [machines, diagnostics, history, dryerHistory, configs, activeFlags, brokenReported, telemetry] = await Promise.all([
     db.collection('machines').find({ machineId: { $in: ids } }).toArray(),
     // From a day earlier, so a restart right at the window start is still seen as one.
     db.collection('machineDiagnostics')
@@ -196,6 +197,10 @@ async function loadData(db, now) {
     db.collection('machineHistory')
       .find({ machineId: { $in: ids }, timestamp: { $gte: new Date(now - CYCLE_LOOKBACK_MS) } })
       .project({ machineId: 1, running: 1, empty: 1, timestamp: 1 })
+      .sort({ timestamp: 1 }).toArray(),
+    db.collection('machineHistory')
+      .find({ machineId: { $in: PAIRS.map(dryerId) }, timestamp: { $gte: new Date(now - FLICKER_LOOKBACK_MS) } })
+      .project({ machineId: 1, running: 1, timestamp: 1 })
       .sort({ timestamp: 1 }).toArray(),
     db.collection('nodeConfigs').find({ nodeId: { $in: nodeIds } }).toArray(),
     db.collection('machineFlags').distinct('machineId', { clearedAt: null, until: { $gt: now } }),
@@ -236,7 +241,7 @@ async function loadData(db, now) {
     );
   }
 
-  return { machines, diagnostics, history, configs, activeFlags, brokenReported, telemetry, reportedBefore };
+  return { machines, diagnostics, history, dryerHistory, configs, activeFlags, brokenReported, telemetry, reportedBefore };
 }
 
 // ---------- Analysis helpers ----------
@@ -327,7 +332,7 @@ function median(values) {
 }
 
 // Did a dryer's flickering start suddenly (sensor or board knocked or moved) or has it built up
-// (readings while running sit close to the threshold)? list: its cycles over 4 days, oldest first.
+// (readings while running sit close to the threshold)? list: its cycles over 14 days, oldest first.
 function flickerHistory(list, docs, threshold, now) {
   const flickered = (c) => c.dips >= RULES.flickerDips;
   const levelOf = (c) => {
@@ -352,7 +357,8 @@ function flickerHistory(list, docs, threshold, now) {
   }
   const t = typical(list);
   const n = list.filter(flickered).length;
-  return { sudden: false, text: `No sudden change: ${n} of its ${list.length} cycles in 4 days flickered, spread out over time${t != null ? ` (typical reading while running ${t}, start threshold ${threshold})` : ''}, so its readings while running sit close to the start threshold.` };
+  const days = Math.round((now - list[0].start) / DAY);
+  return { sudden: false, text: `No sudden change: ${n} of its ${list.length} cycles in the last ${days} days flickered, spread out over that time${t != null ? ` (typical reading while running ${t}, start threshold ${threshold})` : ''}, so some loads dip just below the start threshold.` };
 }
 
 // When the monitored machines are busiest and quietest, for the residence.
@@ -450,6 +456,7 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
   const machines = Object.fromEntries(data.machines.map((m) => [m.machineId, m]));
   const diagBy = byId(data.diagnostics, 'machineId');
   const historyBy = byId(data.history, 'machineId');
+  const dryerHistoryBy = byId(data.dryerHistory || [], 'machineId');
   const telemetryBy = byId(data.telemetry, 'nodeId');
   const configBy = Object.fromEntries(data.configs.map((c) => [c.nodeId, c]));
   const flagged = new Set(data.activeFlags);
@@ -574,7 +581,9 @@ export function analyse(data, now, { thresholdsFor, allowDates, pastEvents = [] 
       };
 
       if (flapping.length >= RULES.flapCycles || info.mostPiecesInOneCycle >= RULES.flapPiecesSingle) {
-        const history = kind === 'dryer' ? flickerHistory(all, allDocs, thresholds.dryerOnThreshold, now) : null;
+        const history = kind === 'dryer'
+          ? flickerHistory(cyclesOf(dryerHistoryBy[id] || historyBy[id] || [], now).filter((c) => !c.falseStart), allDocs, thresholds.dryerOnThreshold, now)
+          : null;
         add('flapping', id, `${flapping.length} cycles switched off and back on ${RULES.flapPieces - 1}+ times (worst cycle in ${info.mostPiecesInOneCycle} pieces); started ${info.flappingCycleStarts.join(', ')}.${history ? ` ${history.text}` : ''}`);
       }
 
