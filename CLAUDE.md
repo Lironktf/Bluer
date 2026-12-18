@@ -6,28 +6,34 @@ Live washer/dryer availability for the St Jerome's laundry room (SJU-Sieg/Ryan),
 
 - **Dryer node** (`Arduino/dryer_bluer/dryer_bluer.ino`): ESP32 + MPU accelerometer on each dryer.
   Running = 10 s average vibration `avg10 > DYRERONTHRESHHOLD`. Empty = door jolt
-  (`activitysmall` jumps by more than `DOORCLOSINGCHANGE`). It joins eduroam and POSTs
-  `{machineId, running, empty, sensorState, ...}` to `https://laun-dryer.vercel.app/api/machines`.
+  (`activitysmall` jumps by more than `DOORCLOSINGCHANGE`). It joins the open "UniversityOfWaterloo" Wi-Fi
+  (its MAC is on IST's allow list; no login, no `secrets.h`) and every 30 s POSTs both machines' status and
+  their 5 s readings to `https://laun-dryer.vercel.app/api/machines`.
 - **Washer node** (`Arduino/washer_bluer/washer_bluer.ino`): ESP32 + INMP441 mic, FFT on water-fill
-  frequency bands, cycle timers. It has no Wi-Fi: it BLE-advertises `running/empty/micOk` under
-  `WASHER_BLE_NAME`, and its paired dryer relays that to the API as the washer's id.
+  frequency bands, cycle timers. It has no Wi-Fi: it BLE-advertises its status and last two 5 s rounds as
+  manufacturer data `FF FF 'B' 'W' <PAIR_NUMBER>`, and its paired dryer relays that to the API as the washer's id.
+  Why: a classic ESP32 could not run the 44.1 kHz mic FFT and Wi-Fi at the same time (tested Sept-Oct 2026,
+  including pinning them to separate cores). The ESP32-S3 combined board (`dryer_and_washer_bluer.ino`) does both.
 - **Dashboard / API** (`dashboard/`, Vercel + MongoDB): `api/machines.js` stores state;
   `src/utils/machineLabel.js` defines the id scheme.
 - Old/reference sketches: `Arduino/old_*.ino`, `very_old_*`, `power_optimized_*` (history only).
+- Plans, ideas and open work: `ROADMAP.md`. Install and operation: `Arduino/INSTALL_CHECKLIST.md`.
 
 ## IDs and pairing
 
 - `sj-d<n>` / `sj-w<n>`, n = number on the machine's sticker. Washer n pairs with dryer n.
-- BLE name for pair n is `WASHER_W<n>`; it must match in the washer sketch (`WASHER_BLE_NAME`)
-  and the dryer sketch (`getName() != "WASHER_W<n>"`).
+- Pairing: the washer's `PAIR_NUMBER` must equal n; the dryer takes n from the end of its `machineId`.
+  Flash both boards of a pair together (older firmware used a different BLE format).
 - Old scheme `a1-m1..a1-m20`: odd = washer, even = dryer, numbered the opposite way:
   old pair k (a1-m(2k-1) / a1-m(2k)) -> new pair 11-k. Old BLE names were `WASHER_A<k>`.
 
 ## Thresholds are per device
 
-The old boards were tuned individually (e.g. sj-d10 door 0.55 vs 0.65 elsewhere; sj-w10 refill
-51500 on one band vs sj-w7 32000 on both). There is one sketch per node type, re-edited for each
-board before flashing. **`Arduino/MACHINES.md` is the registry** of every board's old and new values.
+Thresholds now live on the website (`/test/nodes`): the dryer picks them up in the reply to its next report,
+relays the washer's over BLE, and both save them across restarts. The values in the sketches are only
+fallbacks. The old boards were tuned individually (e.g. sj-d10 door 0.55 vs 0.65 elsewhere; sj-w10 refill
+51500 on one band vs sj-w7 32000 on both). **`Arduino/MACHINES.md` is the registry** of every board's old
+values and MACs.
 
 ## Workflow when a board is attached — ALWAYS read before configuring
 
@@ -42,7 +48,8 @@ board before flashing. **`Arduino/MACHINES.md` is the registry** of every board'
    - Baud: 230400. 460800+ corrupts reads on these USB adapters. If the port is busy, the Arduino
      IDE Serial Monitor probably has it.
 2. Check the old ids/BLE name match the expected pair (old pair k = 11 - n).
-3. Set the sketch to the new ids/BLE name **and that board's own old thresholds**.
+3. Set the sketch to the new ids / `PAIR_NUMBER`, and enter that board's own old thresholds on `/test/nodes`
+   (the sketch values are only fallbacks).
 4. Update `Arduino/MACHINES.md` (old vs new table, MAC, source JSON/dump, flash status) and the
    JSON in `Arduino/device_reads/`.
 5. The operator flashes from the Arduino IDE (partition scheme Huge APP). Mark "flashed" in
@@ -50,7 +57,7 @@ board before flashing. **`Arduino/MACHINES.md` is the registry** of every board'
 
 ## Rules
 
-- Never commit `*.bin` flash dumps: they contain the eduroam password in plaintext. Never print
-  credentials from a dump. `secrets.h` is gitignored.
+- Never commit `*.bin` flash dumps: old ones contain the eduroam password in plaintext. Never print
+  credentials from a dump.
 - Don't change detection logic when only reconfiguring a board; only ids, BLE name and thresholds.
 - Git commit messages must not mention Claude.
