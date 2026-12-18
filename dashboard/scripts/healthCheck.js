@@ -34,7 +34,7 @@ const WINDOW_MS = 2 * DAY;            // the summary covers the last 2 days
 const CYCLE_LOOKBACK_MS = 4 * DAY;    // usage and washer-pattern data: one full run period (machineHistory keeps 30 days)
 const NO_CYCLES_LOOKBACK_MS = 3 * DAY;
 const TELEMETRY_KEEP_MS = 3 * DAY;    // nodeTelemetry is deleted after 3 days
-const FLICKER_LOOKBACK_MS = 14 * DAY; // to see when a dryer's flickering started
+const FLICKER_LOOKBACK_MS = 30 * DAY; // to see when a dryer's flickering started (machineHistory keeps 30 days)
 // Pairs checked by every rule. To monitor all boards: Array.from({ length: 10 }, (_, i) => i + 1)
 const PAIRS = [1, 2];
 // Pairs whose sticker numbers are this close are neighbours (a pair's own dryer and washer always are).
@@ -70,9 +70,10 @@ const RULES = {
   flapPiecesSingle: 6,        // ...or one cycle with this many pieces
   dipMaxS: 60,                // an off moment shorter than this inside a cycle is a "dip"
   flickerDips: 3,             // a cycle with this many dips "flickered"
-  suddenMinBefore: 3,         // flickering "started suddenly" if at least this many earlier cycles (4 days)...
+  suddenMinBefore: 10,        // flickering "started suddenly" if at least this many earlier cycles (30 days)...
   suddenBeforeShare: 0.2,     // ...flickered at most this share of the time...
-  suddenAfterShare: 0.5,      // ...and from one cycle on, at least this share (and 2+) flickered
+  suddenAfterShare: 0.3,      // ...and from one cycle on, at least this share (and 2+) flickered...
+  suddenRatio: 3,             // ...and at least this many times as often as before
   washerShortMin: 20,         // washer cycles can't end before 25:00 unless the washer board restarted
   washerShortCount: 3,
   dryerStuckMin: 150,
@@ -332,7 +333,7 @@ function median(values) {
 }
 
 // Did a dryer's flickering start suddenly (sensor or board knocked or moved) or has it built up
-// (readings while running sit close to the threshold)? list: its cycles over 14 days, oldest first.
+// (readings while running sit close to the threshold)? list: its cycles over 30 days, oldest first.
 function flickerHistory(list, docs, threshold, now) {
   const flickered = (c) => c.dips >= RULES.flickerDips;
   const levelOf = (c) => {
@@ -343,17 +344,29 @@ function flickerHistory(list, docs, threshold, now) {
     const v = cs.map(levelOf).filter((x) => x != null);
     return v.length >= 2 ? round2(median(v)) : null;
   };
+  // The split that best explains the history as "rarely flickered, then often" (change-point log-likelihood),
+  // so neither a one-off flicker earlier nor a short recent run counts as the start.
+  const ll = (k, n) => (k > 0 ? k * Math.log(k / n) : 0) + (n - k > 0 ? (n - k) * Math.log((n - k) / n) : 0);
+  const total = list.filter(flickered).length;
+  let best = null;
   for (let i = RULES.suddenMinBefore; i < list.length; i++) {
     if (!flickered(list[i])) continue;
     const before = list.slice(0, i);
     const after = list.slice(i);
     const nBefore = before.filter(flickered).length;
     const nAfter = after.filter(flickered).length;
-    if (nBefore <= RULES.suddenBeforeShare * before.length && nAfter >= 2 && nAfter >= RULES.suddenAfterShare * after.length) {
-      const [lb, la] = [typical(before), typical(after)];
-      const levels = lb != null && la != null ? `; its typical reading while running went from ${lb} to ${la} (start threshold ${threshold})` : '';
-      return { sudden: true, text: `This started suddenly at ${local(list[i].start)}: before then ${before.length - nBefore} of ${before.length} cycles ran cleanly, since then ${nAfter} of ${after.length} flickered${levels}.` };
+    const [rateBefore, rateAfter] = [nBefore / before.length, nAfter / after.length];
+    const score = ll(nBefore, before.length) + ll(nAfter, after.length) - ll(total, list.length);
+    if (rateBefore <= RULES.suddenBeforeShare && nAfter >= 2 && rateAfter >= RULES.suddenAfterShare
+        && rateAfter >= RULES.suddenRatio * rateBefore && (!best || score > best.score)) {
+      best = { i, before, after, nBefore, nAfter, score };
     }
+  }
+  if (best) {
+    const { i, before, after, nBefore, nAfter } = best;
+    const [lb, la] = [typical(before), typical(after)];
+    const levels = lb != null && la != null ? `; its typical reading while running went from ${lb} to ${la} (start threshold ${threshold})` : '';
+    return { sudden: true, text: `This started suddenly at ${local(list[i].start)}: before then ${before.length - nBefore} of ${before.length} cycles ran cleanly, since then ${nAfter} of ${after.length} flickered${levels}.` };
   }
   const t = typical(list);
   const n = list.filter(flickered).length;
