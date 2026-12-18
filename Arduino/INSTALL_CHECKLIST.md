@@ -69,6 +69,10 @@ firmware uses a different BLE format. Use these main sketches, not the nested `*
   occasionally it can take up to 24 hours. Leave them powered and let them retry. If they are still offline
   after 24 hours, confirm the MACs and network name with IST before reflashing.
   A board that joins but can't report at first usually recovers by itself within minutes: leave it alone.
+  IST needs: the MAC addresses, your WatIAM username, your first and last name, and how long (4 months,
+  8 months or 1 year). The Service Desk can confirm a device is on the allow list but can't see connection
+  logs; for those, open a ticket with the Networking team:
+  https://uwaterloo.atlassian.net/servicedesk/customer/portal/2/group/411
 
   Example live-chat request (update the device list as you collect more MACs):
 
@@ -250,7 +254,11 @@ Use the live readings page (`/test/live`, section 7). Write the numbers down for
 - [ ] **Nov 20 visit: quick cycles.** Run every washer on its quick cycle with recording on (`/test/live`), noting
       start times. Check whether its lower first-fill peak can be caught by lowering the first-fill threshold
       without the neighbouring washers' fills or noise triggering it. If it can't, keep the current threshold:
-      quick cycles will then show as ended early on the site, which is acceptable
+      quick cycles will then show as ended early on the site, which is acceptable. Another idea: tell a quick
+      cycle apart by how long its water runs in
+- [ ] Neighbours are the main source of false readings at SJU: a loud dryer sets off the dryer beside it, and a
+      washer's spin sets off the dryer above it. Test every neighbour as above, and use the foam between
+      cabinets (section 3)
 
 ### 5. Before leaving the room
 
@@ -261,9 +269,20 @@ Use the live readings page (`/test/live`, section 7). Write the numbers down for
   operating cycle. Inspect after the first few days and during routine maintenance
 - [ ] Tell the service/maintenance staff the nodes are there, and ask them to be careful moving machines
 
-### 6. Out-of-order machines
+### 6. Out-of-order machines and website switches
 
-- Residents can already report a machine broken: 2 reports within an hour mark it broken on the site for 24 h.
+- Residents can report a machine broken. Reports from 3 different devices within a week flag it on the site for a
+  week; reports from 3 devices that it's fixed clear the flag early. One network address can send at most 20
+  reports an hour.
+- Abuse guard: 2 broken reports anywhere on the site within an hour silently lock broken reports for 24 h
+  (one person tapping every machine is not 20 real faults). Reports before `REPORTS_VALID_FROM` in
+  `dashboard/api/reports.js` are ignored; move that date forward after a maintenance visit so the old
+  backlog doesn't come back.
+- `MAINTENANCE_MODE` in `dashboard/src/pages/Dashboard.jsx`: dims the whole room page with a maintenance banner
+  and ignores broken reports while it is on.
+- `dashboard/src/config/liveStatusUnavailable.js`: set a machine to `true` to grey it out as "Live status
+  unavailable" (for example while its node is broken), different from out of order. Only repo editors can do
+  it: edit on GitHub, and Vercel redeploys in a minute or two.
 - A long-term out-of-order machine would need repeated reports. Consider an admin "out of order" switch later.
 
 ### 7. Remote operation and remaining work
@@ -299,7 +318,8 @@ Use the live readings page (`/test/live`, section 7). Write the numbers down for
   large block of memory, which caused the earlier 23/202 failures, and an outside server we couldn't see into.
 - Instead of more firmware workarounds (a second account, slower retries), I asked the network owner. IST
   (live chat, Nov 18) recommended the "UniversityOfWaterloo" network with the boards' MACs on an allow list.
-- Result: no login server that can refuse the boards, no personal password stored on them, about 100 KB less
+- Result: no login server that can refuse the boards, no personal password stored on them (`secrets.h`, which
+  held the eduroam login, is gone), about 100 KB less
   firmware, less memory used, and simpler Wi-Fi code. If the allow list lapses, the boards recover by
   themselves once re-added.
 - IST's networking team confirmed it (Nov 20): the Nov 17 eduroam rejections were their login server refusing
@@ -349,5 +369,12 @@ Use the live readings page (`/test/live`, section 7). Write the numbers down for
 - Run it now: GitHub > Actions > Laundry health check > Run workflow, tick "force".
 - Its summary commits keep the repo active, so GitHub won't pause the schedule (it pauses after 60 days
   without activity). Pull before you push, since it commits to `main` every 4 days.
+- GitHub starts scheduled runs late: 5 to 23 hours late was seen. The free Gemini "full Flash" model is often
+  busy during European daytime (early morning in Waterloo); then the summary is written by the lighter model.
+- What emails you and what doesn't was decided with care: short dryer blips (under 2 min, for example from the
+  washer below spinning) only show under "worth watching"; Wi-Fi only alerts below 50% delivered; a single
+  board's connection problems point at that board, and the allow list is only blamed when every board is
+  silent. Rules and thresholds are `RULES` at the top of the script.
 
 **Later:** security (device token on uploads, protected firmware updates), remote firmware updates (OTA).
+Firmware and monitoring ideas not done yet are in [ROADMAP.md](../ROADMAP.md).
