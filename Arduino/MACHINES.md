@@ -5,7 +5,12 @@ before it was reflashed. Update this whenever a board is read back or reflashed.
 
 Naming: `sj-d<n>` / `sj-w<n>`, n = sticker number (see `dashboard/src/utils/machineLabel.js`).
 Old scheme `a1-m1..a1-m20`: odd = washer, even = dryer, numbered the opposite way, so old pair k -> new pair 11-k.
-BLE name for pair n is `WASHER_W<n>`, set in both the washer sketch and the paired dryer's filter.
+Pairing now uses the washer's `PAIR_NUMBER` (= n), not a BLE name; the `WASHER_W<n>` / `WASHER_A<k>` names below
+are from the old firmware.
+
+The tables further down are the values each board ran **before** the Oct 2026 reflash. Since the live-threshold
+firmware, the values a board actually follows are the ones on `/test/nodes` (with their change history there).
+Every machine's thresholds will be retested at the January 2027 reflash.
 
 ## Quick reference: thresholds to flash
 
